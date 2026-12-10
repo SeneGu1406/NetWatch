@@ -1,17 +1,19 @@
 import socket
 import logging
+import sqlite3
 
 from app.parser import SyslogParser
 
 
 class SyslogReceiver:
 
-    def __init__(self, host, port, allowed_ip):
+    def __init__(self, host, port, allowed_ip, database):
 
         self.host = host
         self.port = port
         self.allowed_ip = allowed_ip
 
+        self.database = database
         self.parser = SyslogParser()
 
     def start(self):
@@ -63,6 +65,23 @@ class SyslogReceiver:
                         event.interface or "-",
                         event.status or "-"
                     )
+
+                    try:
+
+                        self.database.save_event(
+                            event,
+                            source_ip
+                        )
+
+                        logging.info(
+                            "Evento salvo no banco de dados."
+                        )
+
+                    except sqlite3.Error:
+
+                        logging.exception(
+                            "Falha ao salvar evento no banco."
+                        )
 
             except KeyboardInterrupt:
 
