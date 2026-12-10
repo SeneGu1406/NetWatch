@@ -1,6 +1,8 @@
 import socket
 import logging
 
+from app.parser import SyslogParser
+
 
 class SyslogReceiver:
 
@@ -9,6 +11,8 @@ class SyslogReceiver:
         self.host = host
         self.port = port
         self.allowed_ip = allowed_ip
+
+        self.parser = SyslogParser()
 
     def start(self):
 
@@ -47,6 +51,17 @@ class SyslogReceiver:
                         "%s | %s",
                         source_ip,
                         message
+                    )
+
+                    event = self.parser.parse(message)
+
+                    logging.info(
+                        "Evento: %s | Severidade: %s | "
+                        "Interface: %s | Status: %s",
+                        event.event_type,
+                        event.severity,
+                        event.interface or "-",
+                        event.status or "-"
                     )
 
             except KeyboardInterrupt:
