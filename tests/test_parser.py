@@ -68,6 +68,64 @@ class TestSyslogParser(unittest.TestCase):
         self.assertEqual(event.event_type, "GENERAL")
         self.assertIsNone(event.status)
 
+    def test_wan_dhcp_renew(self):
+
+        message = (
+            "<13> WAN1:DHCP renewing IP succeeded, "
+            "and IP addr:192.168.15.6, "
+            "mask:255.255.255.0, "
+            "gateway:192.168.15.1."
+        )
+
+        event = self.parser.parse(message)
+
+        self.assertEqual(event.event_type, "WAN_DHCP_RENEW")
+        self.assertEqual(event.interface, "WAN1")
+        self.assertEqual(event.severity, "NOTICE")
+        self.assertIsNone(event.status)
+
+    def test_wan_dhcp_release(self):
+
+        message = (
+            "<13> WAN2:DHCP releasing IP address "
+            "192.168.1.2 succeeded."
+        )
+
+        event = self.parser.parse(message)
+
+        self.assertEqual(event.event_type, "WAN_DHCP_RELEASE")
+        self.assertEqual(event.interface, "WAN2")
+        self.assertEqual(event.severity, "NOTICE")
+        self.assertIsNone(event.status)
+
+    def test_wan_dhcp_acquire(self):
+
+        message = (
+            "<13> WAN2:DHCP getting IP succeeded, "
+            "and IP addr:192.168.1.2, "
+            "mask:255.255.255.0, "
+            "gateway:192.168.1.1."
+        )
+
+        event = self.parser.parse(message)
+
+        self.assertEqual(event.event_type, "WAN_DHCP_ACQUIRE")
+        self.assertEqual(event.interface, "WAN2")
+        self.assertEqual(event.severity, "NOTICE")
+        self.assertIsNone(event.status)
+
+    def test_wan_dhcp_timeout(self):
+
+        message = (
+            "<13> WAN1:DHCP send DHCP-DISCOVERY timeout."
+        )
+
+        event = self.parser.parse(message)
+
+        self.assertEqual(event.event_type, "WAN_DHCP_TIMEOUT")
+        self.assertEqual(event.interface, "WAN1")
+        self.assertEqual(event.severity, "NOTICE")
+        self.assertIsNone(event.status)
 
 if __name__ == "__main__":
 

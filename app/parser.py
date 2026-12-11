@@ -67,6 +67,40 @@ class SyslogParser:
         elif "dhcp server allocated ip address" in body.lower():
 
             event_type = "DHCP"
+        else:
+
+            wan_dhcp_match = re.search(
+                r"\b(WAN[12]):DHCP\s+"
+                r"(renewing IP succeeded|"
+                r"releasing IP address "
+                r"\d{1,3}(?:\.\d{1,3}){3} succeeded|"
+                r"getting IP succeeded|"
+                r"send DHCP-DISCOVERY timeout)\b",
+                body,
+                re.IGNORECASE
+            )
+
+            if wan_dhcp_match:
+
+                interface = wan_dhcp_match.group(1).upper()
+
+                action = wan_dhcp_match.group(2).lower()
+
+                if action.startswith("renewing"):
+
+                    event_type = "WAN_DHCP_RENEW"
+
+                elif action.startswith("releasing"):
+
+                    event_type = "WAN_DHCP_RELEASE"
+
+                elif action.startswith("getting"):
+
+                    event_type = "WAN_DHCP_ACQUIRE"
+
+                elif action.startswith("send"):
+
+                    event_type = "WAN_DHCP_TIMEOUT"
 
         return SyslogEvent(
             severity=severity,
