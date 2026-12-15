@@ -1,6 +1,8 @@
 import socket
 import logging
+import time
 import sqlite3
+
 
 from app.parser import SyslogParser
 
@@ -24,6 +26,7 @@ class SyslogReceiver:
         ) as server:
 
             server.bind((self.host, self.port))
+            server.setblocking(False)
 
             logging.info(
                 "Receptor Syslog iniciado em %s:%s",
@@ -35,7 +38,12 @@ class SyslogReceiver:
 
                 while True:
 
-                    data, address = server.recvfrom(65535)
+                    try:
+                        data, address = server.recvfrom(65535)
+
+                    except BlockingIOError:
+                        time.sleep(0.1)
+                        continue
 
                     source_ip = address[0]
 
