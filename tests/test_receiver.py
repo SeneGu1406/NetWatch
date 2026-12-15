@@ -35,7 +35,7 @@ class TestSyslogReceiver(unittest.TestCase):
 
             with patch("app.receiver.time.sleep") as mock_sleep:
                 receiver.start()
-        
+
         # Assert
         self.assertEqual(server.recvfrom.call_count, 3)
 
@@ -44,6 +44,11 @@ class TestSyslogReceiver(unittest.TestCase):
         database.save_event.assert_called_once()
 
         event, source_ip = database.save_event.call_args.args
+        self.assertEqual(event.event_type, "WAN_DHCP_RENEW")
+        self.assertEqual(event.severity, "NOTICE")
+        self.assertEqual(event.interface, "WAN1")
+        self.assertIsNone(event.status)
+        self.assertEqual(source_ip, "127.0.0.1")
 
 
     def test_ignores_unauthorized_ip(self):

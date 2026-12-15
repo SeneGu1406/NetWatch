@@ -17,7 +17,7 @@ def run_components(
     continuous: ContinuousMonitor,
     interval: float
 ) -> None:
-    
+
     stop_event = threading.Event()
 
     monitor_thread = threading.Thread(
