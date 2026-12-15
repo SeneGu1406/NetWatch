@@ -1,5 +1,7 @@
 import argparse
 import logging
+import threading
+
 
 from pathlib import Path
 from logging.handlers import RotatingFileHandler
@@ -7,6 +9,42 @@ from logging.handlers import RotatingFileHandler
 from app.receiver import SyslogReceiver
 from app.database import Database
 
+from app.connectivity import ConnectivityMonitor
+from app.continuous_monitor import ContinuousMonitor
+
+def run_components(
+    receiver: SyslogReceiver,
+    continuous: ContinuousMonitor,
+    interval: float
+) -> None:
+    
+    stop_event = threading.Event()
+
+    monitor_thread = threading.Thread(
+        target=continuous.run,
+        args=(stop_event, interval),
+        name="ConnectivityMonitor"
+    )
+
+    monitor_thread.start()
+
+    try:
+        receiver.start()
+
+    finally:
+        logging.info("Iniciando encerramento do NetWatch.")
+
+        stop_event.set()
+
+        logging.info("Sinal de encerramento enviado.")
+
+        logging.info("Aguardando encerramento da thread.")
+
+        monitor_thread.join()
+
+        logging.info("Thread de monitoramento encerrada.")
+
+        logging.info("NetWatch encerrado.")
 
 def main():
 
@@ -59,8 +97,16 @@ def main():
         database=database
     )
 
-    receiver.start()
+    monitor = ConnectivityMonitor(
+    gateway=args.router,
+    ping_host="1.1.1.1",
+    dns_host="www.google.com",
+    https_url="https://www.google.com"
+    )
 
+    continuous = ContinuousMonitor(monitor)
+
+    run_components(receiver, continuous, 10)
 
 if __name__ == "__main__":
 
