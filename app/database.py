@@ -1,5 +1,6 @@
 import sqlite3
 
+
 from pathlib import Path
 from contextlib import closing
 from datetime import datetime, timezone
@@ -15,6 +16,19 @@ from app.incidents import (
     evaluate_incident
 )
 
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class PendingNotification:
+
+    id: int
+    incident_id: int
+    transition: str
+    created_at: str
+    attempt_count: int
+    opened_at: str
+    opening_status: str
+    recovered_at: str | None
 
 class Database:
 
@@ -285,3 +299,109 @@ class Database:
             ))
 
         return transition
+
+    def get_next_notification(
+        self,
+        now: str | None = None
+    ) -> PendingNotification | None:
+
+        if now is None:
+
+            now = datetime.now(
+                timezone.utc
+            ).isoformat()
+
+        with closing(
+            sqlite3.connect(self.db_path, timeout=10)
+        ) as connection:
+
+            row = connection.execute("""
+                SELECT
+                    o.id,
+                    o.incident_id,
+                    o.transition,
+                    o.created_at,
+                    o.attempt_count,
+                    i.opened_at,
+                    i.opening_status,
+                    i.recovered_at
+
+                FROM notification_outbox AS o
+
+                INNER JOIN connectivity_incidents AS i
+                    ON i.id = o.incident_id
+
+                WHERE o.sent_at IS NULL
+                  AND o.next_attempt_at <= ?
+
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM notification_outbox AS previous
+                      WHERE previous.incident_id = o.incident_id
+                        AND previous.id < o.id
+                        AND previous.sent_at IS NULL
+                  )
+
+                ORDER BY o.id
+
+                LIMIT 1
+            """, (now,)).fetchone()
+
+        if row is None:
+
+            return None
+
+        return PendingNotification(*row)
+
+    def mark_notification_sent(
+        self,
+        notification_id: int
+    ) -> None:
+
+        sent_at = datetime.now(
+            timezone.utc
+        ).isoformat()
+
+        with closing(
+            sqlite3.connect(self.db_path, timeout=10)
+        ) as connection, connection:
+
+            connection.execute("""
+                UPDATE notification_outbox
+
+                SET sent_at = ?,
+                    attempt_count = attempt_count + 1,
+                    last_error = NULL
+
+                WHERE id = ?
+                  AND sent_at IS NULL
+            """, (
+                sent_at,
+                notification_id
+            ))
+
+    def mark_notification_failed(
+        self,
+        notification_id: int,
+        error: str,
+        retry_at: str
+    ) -> None:
+
+        with closing(
+            sqlite3.connect(self.db_path, timeout=10)
+        ) as connection, connection:
+
+            connection.execute("""
+                UPDATE notification_outbox
+
+                SET attempt_count = attempt_count + 1,
+                    last_error = ?,
+                    next_attempt_at = ?
+
+                WHERE id = ?
+                  AND sent_at IS NULL
+            """, (
+                error,
+                retry_at,
+                notification_id
+            ))
