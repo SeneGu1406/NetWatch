@@ -104,7 +104,10 @@ def main():
     https_url="https://www.google.com"
     )
 
-    continuous = ContinuousMonitor(monitor)
+    continuous = ContinuousMonitor(
+    monitor,
+    database
+    )
 
     run_components(receiver, continuous, 10)
 
