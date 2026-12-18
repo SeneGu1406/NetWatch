@@ -284,4 +284,4 @@ class Database:
                 new_state.healthy_count
             ))
 
-        return transition    
+        return transition
