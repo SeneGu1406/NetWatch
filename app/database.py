@@ -6,6 +6,15 @@ from datetime import datetime, timezone
 
 from app.parser import SyslogEvent
 
+from app.connectivity import ConnectivityResult
+from app.classifier import ConnectivityStatus
+
+from app.incidents import (
+    IncidentState,
+    IncidentTransition,
+    evaluate_incident
+)
+
 
 class Database:
 
@@ -52,6 +61,48 @@ class Database:
                     ('WAN1', 'UNKNOWN'),
                     ('WAN2', 'UNKNOWN');
 
+                CREATE TABLE IF NOT EXISTS connectivity_checks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                checked_at TEXT NOT NULL,
+                gateway INTEGER,
+                internet_ping INTEGER,
+                dns INTEGER NOT NULL,
+                https INTEGER NOT NULL,
+                status TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS connectivity_incidents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                opened_at TEXT NOT NULL,
+                opening_status TEXT NOT NULL,
+                recovered_at TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS connectivity_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                active_incident_id INTEGER,
+                failure_count INTEGER NOT NULL DEFAULT 0,
+                healthy_count INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (active_incident_id)
+                    REFERENCES connectivity_incidents(id)
+                );
+
+                INSERT OR IGNORE INTO connectivity_state (id)
+                VALUES (1);
+
+                CREATE TABLE IF NOT EXISTS notification_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                incident_id INTEGER NOT NULL,
+                transition TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                sent_at TEXT,
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL,
+                last_error TEXT,
+                UNIQUE (incident_id, transition),
+                FOREIGN KEY (incident_id)
+                    REFERENCES connectivity_incidents(id)
+                );
             """)
 
     def save_event(
@@ -116,3 +167,121 @@ class Database:
                     event.interface,
                     event.status
                 ))
+
+    def save_connectivity_check(
+        self,
+        result: ConnectivityResult,
+        status: ConnectivityStatus,
+        checked_at: str | None = None
+    ) -> IncidentTransition | None:
+
+        if checked_at is None:
+
+            checked_at = datetime.now(
+                timezone.utc
+            ).isoformat()
+
+        with closing(
+            sqlite3.connect(self.db_path, timeout=10)
+        ) as connection, connection:
+
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("BEGIN IMMEDIATE")
+
+            connection.execute("""
+                INSERT INTO connectivity_checks (
+                    checked_at,
+                    gateway,
+                    internet_ping,
+                    dns,
+                    https,
+                    status
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                checked_at,
+                result.gateway,
+                result.internet_ping,
+                result.dns,
+                result.https,
+                status.value
+            ))
+
+            row = connection.execute("""
+                SELECT
+                    active_incident_id,
+                    failure_count,
+                    healthy_count
+                FROM connectivity_state
+                WHERE id = 1
+            """).fetchone()
+
+            incident_id, failure_count, healthy_count = row
+
+            state = IncidentState(
+                is_open=incident_id is not None,
+                failure_count=failure_count,
+                healthy_count=healthy_count
+            )
+
+            new_state, transition = evaluate_incident(
+                state,
+                status
+            )
+
+            if transition is IncidentTransition.OPENED:
+
+                cursor = connection.execute("""
+                    INSERT INTO connectivity_incidents (
+                        opened_at,
+                        opening_status
+                    )
+                    VALUES (?, ?)
+                """, (
+                    checked_at,
+                    status.value
+                ))
+
+                incident_id = cursor.lastrowid
+
+            elif transition is IncidentTransition.RECOVERED:
+
+                connection.execute("""
+                    UPDATE connectivity_incidents
+                    SET recovered_at = ?
+                    WHERE id = ?
+                """, (
+                    checked_at,
+                    incident_id
+                ))
+
+            if transition is not None:
+
+                connection.execute("""
+                    INSERT INTO notification_outbox (
+                        incident_id,
+                        transition,
+                        created_at,
+                        next_attempt_at
+                    )
+                    VALUES (?, ?, ?, ?)
+                """, (
+                    incident_id,
+                    transition.value,
+                    checked_at,
+                    checked_at
+                ))
+
+            connection.execute("""
+                UPDATE connectivity_state
+                SET active_incident_id = ?,
+                    failure_count = ?,
+                    healthy_count = ?
+                WHERE id = 1
+            """, (
+                incident_id if new_state.is_open else None,
+                new_state.failure_count,
+                new_state.healthy_count
+            ))
+
+        return transition    
