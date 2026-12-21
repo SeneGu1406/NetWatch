@@ -1,113 +1,245 @@
 import unittest
 
 from unittest.mock import Mock, patch, call
-from main import run_components
+
+from main import run_components, load_email_config
+
 from app.receiver import SyslogReceiver
 from app.continuous_monitor import ContinuousMonitor
+from app.notification_worker import NotificationWorker
 
 
 class TestRunComponents(unittest.TestCase):
 
-    def test_normal_execution(self):
-        # Arrange
-        receiver = Mock(spec=SyslogReceiver)
+    def setUp(self):
 
-        continuous = Mock(spec=ContinuousMonitor)
+        self.receiver = Mock(spec=SyslogReceiver)
 
-        interval = 10
+        self.continuous = Mock(spec=ContinuousMonitor)
 
-        manager = Mock()
+        self.worker = Mock(spec=NotificationWorker)
 
-        # Act
-        with patch("main.threading.Event") as mock_event:
-            with patch("main.threading.Thread") as mock_thread:
+        self.stop_event = Mock()
 
-                stop_event = mock_event.return_value
-                thread = mock_thread.return_value
+        self.monitor_thread = Mock()
 
-                manager.attach_mock(thread, "thread")
-                manager.attach_mock(receiver, "receiver")
-                manager.attach_mock(stop_event, "stop_event")
+        self.notification_thread = Mock()
 
-                run_components(receiver, continuous, interval)
+        self.manager = Mock()
 
-        # Assert
-        mock_event.assert_called_once_with()
-        mock_thread.assert_called_once_with(
-            target=continuous.run,
-            args=(stop_event, interval),
-            name="ConnectivityMonitor"
+        self.manager.attach_mock(
+            self.receiver,
+            "receiver"
         )
-        thread.start.assert_called_once_with()
-        receiver.start.assert_called_once_with()
-        stop_event.set.assert_called_once_with()
-        thread.join.assert_called_once_with()
+
+        self.manager.attach_mock(
+            self.stop_event,
+            "stop_event"
+        )
+
+        self.manager.attach_mock(
+            self.monitor_thread,
+            "monitor_thread"
+        )
+
+        self.manager.attach_mock(
+            self.notification_thread,
+            "notification_thread"
+        )
+
+        event_patch = patch(
+            "main.threading.Event",
+            return_value=self.stop_event
+        )
+
+        self.mock_event = event_patch.start()
+
+        self.addCleanup(event_patch.stop)
+
+        thread_patch = patch(
+            "main.threading.Thread",
+            side_effect=[
+                self.monitor_thread,
+                self.notification_thread
+            ]
+        )
+
+        self.mock_thread = thread_patch.start()
+
+        self.addCleanup(thread_patch.stop)
+
+    def execute_components(self):
+
+        run_components(
+            self.receiver,
+            self.continuous,
+            self.worker,
+            interval=10,
+            notification_interval=5
+        )
+
+    def test_normal_execution(self):
+
+        self.execute_components()
+
+        self.mock_event.assert_called_once_with()
+
+        self.assertEqual(
+            self.mock_thread.call_args_list,
+            [
+                call(
+                    target=self.continuous.run,
+                    args=(self.stop_event, 10),
+                    name="ConnectivityMonitor"
+                ),
+                call(
+                    target=self.worker.run,
+                    args=(self.stop_event, 5),
+                    name="NotificationWorker"
+                )
+            ]
+        )
 
         expected_calls = [
-            call.thread.start(),
+            call.monitor_thread.start(),
+            call.notification_thread.start(),
             call.receiver.start(),
             call.stop_event.set(),
-            call.thread.join()
+            call.monitor_thread.join(),
+            call.notification_thread.join()
         ]
-        self.assertEqual(manager.mock_calls, expected_calls)
+
+        self.assertEqual(
+            self.manager.mock_calls,
+            expected_calls
+        )
 
     def test_shutdown_after_receiver_exception(self):
 
-        # Arrange
-        receiver = Mock(spec=SyslogReceiver)
-
-        receiver.start.side_effect = RuntimeError(
+        self.receiver.start.side_effect = RuntimeError(
             "Unexpected receiver error"
         )
 
-        continuous = Mock(spec=ContinuousMonitor)
+        with self.assertRaises(RuntimeError):
 
-        interval = 10
-
-        manager = Mock()
-
-        # Act
-        with patch("main.threading.Event") as mock_event:
-            with patch("main.threading.Thread") as mock_thread:
-
-                stop_event = mock_event.return_value
-                thread = mock_thread.return_value
-
-                manager.attach_mock(thread, "thread")
-                manager.attach_mock(receiver, "receiver")
-                manager.attach_mock(stop_event, "stop_event")
-
-                with self.assertRaises(RuntimeError):
-                    run_components(
-                        receiver,
-                        continuous,
-                        interval
-                    )
-
-        # Assert
-        mock_event.assert_called_once_with()
-
-        mock_thread.assert_called_once_with(
-            target=continuous.run,
-            args=(stop_event, interval),
-            name="ConnectivityMonitor"
-        )
-
-        thread.start.assert_called_once_with()
-        receiver.start.assert_called_once_with()
-        stop_event.set.assert_called_once_with()
-        thread.join.assert_called_once_with()
+            self.execute_components()
 
         expected_calls = [
-            call.thread.start(),
+            call.monitor_thread.start(),
+            call.notification_thread.start(),
             call.receiver.start(),
             call.stop_event.set(),
-            call.thread.join()
+            call.monitor_thread.join(),
+            call.notification_thread.join()
         ]
 
-        self.assertEqual(manager.mock_calls, expected_calls)
+        self.assertEqual(
+            self.manager.mock_calls,
+            expected_calls
+        )
 
+    def test_shutdown_after_thread_start_failure(self):
 
+        self.notification_thread.start.side_effect = (
+            RuntimeError("Unable to start thread")
+        )
+
+        with self.assertRaises(RuntimeError):
+
+            self.execute_components()
+
+        expected_calls = [
+            call.monitor_thread.start(),
+            call.notification_thread.start(),
+            call.stop_event.set(),
+            call.monitor_thread.join()
+        ]
+
+        self.assertEqual(
+            self.manager.mock_calls,
+            expected_calls
+        )
+
+        self.receiver.start.assert_not_called()
+
+        self.notification_thread.join.assert_not_called()
+
+class TestEmailConfiguration(unittest.TestCase):
+
+    def test_load_email_config(self):
+
+        variables = {
+            "NETWATCH_SMTP_HOST": "smtp.example.com",
+            "NETWATCH_SMTP_USERNAME": "sender@example.com",
+            "NETWATCH_SMTP_PASSWORD": "test-password",
+            "NETWATCH_SMTP_RECIPIENT": "recipient@example.com"
+        }
+
+        with patch.dict(
+            "main.os.environ",
+            variables,
+            clear=True
+        ):
+
+            config = load_email_config()
+
+        self.assertEqual(
+            config.host,
+            "smtp.example.com"
+        )
+
+        self.assertEqual(config.port, 465)
+
+        self.assertEqual(
+            config.username,
+            "sender@example.com"
+        )
+
+        self.assertEqual(
+            config.password,
+            "test-password"
+        )
+
+        self.assertEqual(
+            config.recipient,
+            "recipient@example.com"
+        )
+
+        self.assertEqual(config.security, "ssl")
+
+    def test_missing_email_configuration(self):
+
+        with patch.dict(
+            "main.os.environ",
+            {},
+            clear=True
+        ):
+
+            with self.assertRaises(ValueError):
+
+                load_email_config()
+
+    def test_empty_password_is_rejected(self):
+
+        variables = {
+            "NETWATCH_SMTP_HOST": "smtp.example.com",
+            "NETWATCH_SMTP_USERNAME": "sender@example.com",
+            "NETWATCH_SMTP_PASSWORD": "",
+            "NETWATCH_SMTP_RECIPIENT": "recipient@example.com"
+        }
+
+        with patch.dict(
+            "main.os.environ",
+            variables,
+            clear=True
+        ):
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "NETWATCH_SMTP_PASSWORD"
+            ):
+
+                load_email_config()
 
 if __name__ == "__main__":
     unittest.main()

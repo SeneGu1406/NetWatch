@@ -1,7 +1,8 @@
 import argparse
+from html import parser
 import logging
 import threading
-
+import os
 
 from pathlib import Path
 from logging.handlers import RotatingFileHandler
@@ -12,10 +13,15 @@ from app.database import Database
 from app.connectivity import ConnectivityMonitor
 from app.continuous_monitor import ContinuousMonitor
 
+from app.email_notifier import EmailConfig, EmailNotifier
+from app.notification_worker import NotificationWorker
+
 def run_components(
     receiver: SyslogReceiver,
     continuous: ContinuousMonitor,
-    interval: float
+    notification_worker: NotificationWorker,
+    interval: float,
+    notification_interval: float = 5
 ) -> None:
 
     stop_event = threading.Event()
@@ -26,25 +32,81 @@ def run_components(
         name="ConnectivityMonitor"
     )
 
-    monitor_thread.start()
+    notification_thread = threading.Thread(
+        target=notification_worker.run,
+        args=(stop_event, notification_interval),
+        name="NotificationWorker"
+    )
+
+    threads = [
+        monitor_thread,
+        notification_thread
+    ]
+
+    started_threads = []
 
     try:
+
+        for thread in threads:
+
+            thread.start()
+            started_threads.append(thread)
+
         receiver.start()
 
     finally:
-        logging.info("Iniciando encerramento do NetWatch.")
+
+        logging.info(
+            "Iniciando encerramento do NetWatch."
+        )
 
         stop_event.set()
 
-        logging.info("Sinal de encerramento enviado.")
+        logging.info(
+            "Sinal de encerramento enviado."
+        )
 
-        logging.info("Aguardando encerramento da thread.")
+        for thread in started_threads:
 
-        monitor_thread.join()
+            logging.info(
+                "Aguardando encerramento da thread %s.",
+                thread.name
+            )
 
-        logging.info("Thread de monitoramento encerrada.")
+            thread.join()
 
         logging.info("NetWatch encerrado.")
+
+def load_email_config() -> EmailConfig:
+
+    required_variables = [
+        "NETWATCH_SMTP_HOST",
+        "NETWATCH_SMTP_USERNAME",
+        "NETWATCH_SMTP_PASSWORD",
+        "NETWATCH_SMTP_RECIPIENT"
+    ]
+
+    missing_variables = [
+        name
+        for name in required_variables
+        if not os.getenv(name)
+    ]
+
+    if missing_variables:
+
+        raise ValueError(
+            "Variaveis de ambiente ausentes: "
+            + ", ".join(missing_variables)
+        )
+
+    return EmailConfig(
+        host=os.environ["NETWATCH_SMTP_HOST"],
+        port=465,
+        username=os.environ["NETWATCH_SMTP_USERNAME"],
+        password=os.environ["NETWATCH_SMTP_PASSWORD"],
+        recipient=os.environ["NETWATCH_SMTP_RECIPIENT"],
+        security="ssl"
+    )
 
 def main():
 
@@ -55,16 +117,29 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5514)
     parser.add_argument("--router", default="127.0.0.1")
+    parser.add_argument("--db-path", type=Path, default=None)
+    parser.add_argument("--log-dir", type=Path, default=None)
 
     args = parser.parse_args()
+
+    try:
+
+        email_config = load_email_config()
+
+    except ValueError as exc:
+
+        parser.error(str(exc))
 
     # Diretorio principal do projeto
     base_dir = Path(__file__).resolve().parent
 
     # Configuracao dos logs
-    log_dir = base_dir / "logs"
+    log_dir = args.log_dir or (base_dir / "logs")
 
-    log_dir.mkdir(exist_ok=True)
+    log_dir.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
     logging.basicConfig(
         level=logging.INFO,
@@ -83,7 +158,9 @@ def main():
     logging.info("Iniciando NetWatch.")
 
     # Inicializacao do banco de dados
-    db_path = base_dir / "data" / "netwatch.db"
+    db_path = args.db_path or (
+    base_dir / "data" / "netwatch.db"
+    )
 
     database = Database(db_path)
 
@@ -109,7 +186,20 @@ def main():
     database
     )
 
-    run_components(receiver, continuous, 10)
+    notifier = EmailNotifier(email_config)
+
+    notification_worker = NotificationWorker(
+        database,
+        notifier
+    )
+
+    run_components(
+        receiver=receiver,
+        continuous=continuous,
+        notification_worker=notification_worker,
+        interval=10,
+        notification_interval=5
+    )
 
 if __name__ == "__main__":
 
