@@ -28,15 +28,29 @@ class NotificationWorker:
         notification: PendingNotification
     ) -> tuple[str, str]:
 
+        if notification.scope == "GENERAL":
+            opening_title = "Falha de conectividade"
+            recovery_title = "Conectividade restabelecida"
+            opening_text = "O NetWatch identificou uma falha de conectividade."
+            recovery_text = "O NetWatch confirmou a recuperação da conectividade."
+        else:
+            link = notification.scope
+            if notification.provider:
+                link += f" ({notification.provider})"
+            opening_title = f"Falha na {link}"
+            recovery_title = f"{link} restabelecida"
+            opening_text = f"O NetWatch identificou uma falha na {link}."
+            recovery_text = f"O NetWatch confirmou a recuperação da {link}."
+
         if notification.transition == "OPENED":
 
             subject = (
-                f"[NetWatch] Falha de conectividade "
+                f"[NetWatch] {opening_title} "
                 f"- Incidente #{notification.incident_id}"
             )
 
             body = (
-                "O NetWatch identificou uma falha de conectividade.\n\n"
+                f"{opening_text}\n\n"
                 f"Incidente: #{notification.incident_id}\n"
                 f"Status: {notification.opening_status}\n"
                 f"Abertura (UTC): {notification.opened_at}\n"
@@ -62,12 +76,12 @@ class NotificationWorker:
             duration = recovered_at - opened_at
 
             subject = (
-                f"[NetWatch] Conectividade restabelecida "
+                f"[NetWatch] {recovery_title} "
                 f"- Incidente #{notification.incident_id}"
             )
 
             body = (
-                "O NetWatch confirmou a recuperação da conectividade.\n\n"
+                f"{recovery_text}\n\n"
                 f"Incidente: #{notification.incident_id}\n"
                 f"Status inicial: {notification.opening_status}\n"
                 f"Abertura (UTC): {notification.opened_at}\n"
