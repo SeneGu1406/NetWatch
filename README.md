@@ -6,7 +6,7 @@ O NetWatch acompanha a disponibilidade da rede, recebe mensagens Syslog do rotea
 
 O projeto surgiu de uma necessidade real de infraestrutura: identificar a indisponibilidade de uma operadora mesmo quando a internet continua acessível pelo link de contingência (failover).
 
-**Situação:** funcionalidades da primeira versão homologadas em um ambiente real com um notebook Windows. A implantação contínua no servidor ainda será validada antes da release v1.0.0.
+**Situação:** versão 1.0.0 homologada em ambiente real e implantada em Windows Server 2016, com execução contínua em segundo plano pelo Agendador de Tarefas do Windows. Foram validados o monitoramento de conectividade, o diagnóstico individual das WANs, a recepção de Syslog, a persistência dos dados e o envio de notificações por e-mail.
 
 ## Funcionalidades
 
@@ -26,9 +26,9 @@ O NetWatch apenas monitora. Ele não configura o roteador, não altera as regras
 
 ## Tecnologias
 
-- Python 3.13 (desenvolvimento e homologação realizados com a versão 3.13.7).
+- Python 3.13, com desenvolvimento realizado na versão 3.13.7 e implantação no servidor utilizando a versão 3.13.17.
 - SQLite para armazenamento local.
-- Selenium 4.55.0 e Google Chrome para consulta ao painel do roteador.
+- Selenium 4.55.0, Chrome for Testing e ChromeDriver para consulta ao painel do roteador.
 - SMTP com SSL/TLS para envio de e-mails.
 - Bibliotecas padrão do Python, incluindo socket, threading, sqlite3, logging e unittest.
 
@@ -137,6 +137,18 @@ $env:NETWATCH_SMTP_PASSWORD = [System.Net.NetworkCredential]::new("", (Read-Host
 
 A senha é digitada sem exibição no terminal, mas fica disponível em texto no ambiente do processo. Não compartilhe a saída das variáveis de ambiente, não grave senhas no código e não as inclua em commits.
 
+#### Múltiplos destinatários
+
+O NetWatch permite configurar vários destinatários de e-mail na mesma variável de ambiente, separando os endereços por vírgulas:
+
+```powershell
+$env:NETWATCH_SMTP_RECIPIENT = "ti@example.com,gestao@example.com,monitoramento@example.com"
+```
+
+O envio para múltiplos destinatários foi validado por meio de um teste real do componente EmailNotifier, com recebimento confirmado em três endereços distintos.
+
+Nesta versão, o estado de envio é controlado por notificação, não individualmente por destinatário. Uma recusa parcial pelo servidor SMTP pode não ser identificada como falha de envio.
+
 ### 3. Configurar o acesso ao roteador
 
 Esta configuração é necessária somente quando o monitor das WANs estiver habilitado.
@@ -179,7 +191,7 @@ No computador responsável pelo monitoramento, substitua os endereços abaixo pe
 ```powershell
 python main.py `
     --host 192.168.0.10 `
-    --port 5514 `
+    --port 514 `
     --router 192.168.0.1 `
     --enable-wan-monitor `
     --wan-interval 120 `
@@ -194,6 +206,28 @@ Se o equipamento enviar Syslog por uma porta diferente, utilize no NetWatch a po
 Para executar somente o monitoramento geral e o receptor Syslog, omita `--enable-wan-monitor` e as opções específicas das WANs. O Chrome e as credenciais do roteador não serão exigidos nesse modo.
 
 Encerre a aplicação pelo terminal com Ctrl+C e aguarde a mensagem de encerramento.
+
+### Implantação contínua no Windows Server
+
+A versão 1.0.0 foi implantada e homologada em um ambiente empresarial utilizando Windows Server 2016 Standard.
+
+A implantação contempla:
+
+- Ambiente virtual Python dedicado à aplicação.
+- Conta local de execução sem privilégios administrativos.
+- Permissões restritas aos arquivos da aplicação.
+- Permissões de gravação específicas para os diretórios de dados e logs.
+- Armazenamento protegido das credenciais utilizando a API de proteção de dados do Windows (DPAPI).
+- Script PowerShell para carregamento das configurações e inicialização do NetWatch.
+- Chrome for Testing e ChromeDriver com versões compatíveis e armazenados localmente.
+- Selenium Manager configurado para operação offline, evitando a necessidade de baixar o navegador ou seu driver durante uma indisponibilidade da internet.
+- Recepção Syslog pela porta UDP 514, com regra de firewall restrita ao endereço IP do roteador.
+- Execução automática pelo Agendador de Tarefas do Windows, sem dependência de uma sessão interativa.
+- Configuração de reinicialização da tarefa em caso de falha do processo.
+
+As configurações específicas do ambiente de produção, incluindo credenciais, endereços internos e scripts locais de implantação, não são distribuídas neste repositório.
+
+A inicialização não interativa pelo Agendador de Tarefas foi validada. O acionamento após uma reinicialização real do servidor deve ser verificado durante uma janela de manutenção programada.
 
 ### Parâmetros
 
@@ -274,7 +308,7 @@ Execute a suíte completa na raiz do projeto:
 python -m unittest discover -s tests -v
 ```
 
-Resultado da homologação do desenvolvimento:
+Resultado da suíte de testes, executada com sucesso tanto no ambiente de desenvolvimento quanto no Windows Server:
 
 ```text
 Ran 142 tests
@@ -287,19 +321,47 @@ Logs de erro podem aparecer durante testes que simulam falhas. O resumo final do
 
 ## Homologação e limitações
 
-Foi validado em rede real:
+A versão 1.0.0 foi homologada em ambiente real e implantada em um servidor Windows Server 2016 Standard.
 
-- Diagnóstico individual dos links em consultas consecutivas usando Chrome headless.
-- Abertura de incidente para uma WAN indisponível enquanto a conexão geral permaneceu HEALTHY.
-- Envio efetivo de e-mail de abertura e recuperação usando o mesmo ID de incidente.
-- Recuperação confirmada após duas consultas ONLINE, sem duplicar incidentes.
-- Resultado de 142 testes automatizados aprovados.
+### Funcionalidades validadas
+
+- Diagnóstico individual dos links em consultas consecutivas utilizando Chrome headless.
+- Identificação de falha em uma WAN enquanto a conectividade geral permaneceu HEALTHY.
+- Abertura e recuperação de incidentes com o mesmo identificador.
+- Envio efetivo de notificações por e-mail.
+- Envio para múltiplos destinatários.
+- Persistência de notificações pendentes e retentativas após recuperação da conectividade.
+- Prevenção de notificações duplicadas para uma mesma transição de incidente.
+- Recepção e classificação de mensagens Syslog reais, incluindo eventos DHCP.
+- Armazenamento dos eventos, verificações e incidentes em SQLite.
+- Preservação do histórico e dos incidentes durante reinicializações da aplicação.
+- Execução em segundo plano por meio do Agendador de Tarefas.
+- Acesso às credenciais protegidas pela conta de execução dedicada.
+- Aprovação dos 142 testes automatizados no notebook de desenvolvimento e no servidor.
+
+### Limitações
 
 O monitor das WANs depende da interface web do firmware homologado. Uma alteração de firmware, interface ou mecanismo de autenticação pode exigir adaptações.
 
-O intervalo de consulta das WANs é limitado a pelo menos 60 segundos para reduzir a frequência de sessões administrativas. Em falhas recuperáveis, o monitor utiliza uma espera de pelo menos 300 segundos. Se o encerramento da sessão for incerto ou ocorrer um erro inesperado, o monitor WAN é pausado por segurança, sem confirmar queda das operadoras nem forçar um novo login. Os demais componentes continuam em execução. Verifique o painel e os logs antes de reiniciar a aplicação.
+O intervalo de consulta das WANs é limitado a pelo menos 60 segundos para reduzir a frequência de sessões administrativas. Em falhas recuperáveis, o monitor utiliza uma espera de pelo menos 300 segundos.
 
-A instalação contínua no Windows Server 2016, a compatibilidade do navegador e do Selenium nesse ambiente, a recepção de Syslog pela interface de rede do servidor, a entrega protegida das credenciais, os backups e a inicialização automática ainda precisam de homologação antes da release v1.0.0.
+Se o encerramento da sessão for incerto ou ocorrer um erro inesperado, o monitor WAN é pausado por segurança, sem confirmar queda das operadoras nem forçar um novo login. Os demais componentes continuam em execução. Verifique o painel e os logs antes de reiniciar a aplicação.
+
+O envio SMTP e o armazenamento do resultado no SQLite não constituem uma transação única. Uma interrupção entre essas operações pode ocasionar a retransmissão de uma notificação.
+
+O controle individual da entrega para múltiplos destinatários ainda não está implementado.
+
+O banco de dados não possui uma política automática de retenção ou expurgo.
+
+A consulta ao roteador utiliza HTTP na rede local e deve ser realizada somente em uma rede administrativa confiável.
+
+### Validações pendentes e melhorias operacionais
+
+- Validação da inicialização automática após uma reinicialização planejada do servidor.
+- Confirmação de envio de incidentes pelo SMTP com as credenciais recuperadas pelo script de produção.
+- Definição de uma rotina periódica de backup e testes de restauração do banco de dados.
+- Documentação de um procedimento genérico de implantação automatizada.
+- Acompanhamento da configuração de isolamento do navegador e atualização controlada de suas dependências.
 
 ## Autor
 
