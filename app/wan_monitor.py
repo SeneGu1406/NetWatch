@@ -361,5 +361,3 @@ class WanMonitor:
             ) from error
 
         return observations
-
-    
